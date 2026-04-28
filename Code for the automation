@@ -1,0 +1,115 @@
+// whatsapp-monitor.js
+// Install dependencies first:
+// npm install whatsapp-web.js qrcode-terminal
+
+const { Client, LocalAuth } = require('whatsapp-web.js');
+const qrcode = require('qrcode-terminal');
+const fs = require('fs');
+
+// Log file to store all messages
+const LOG_FILE = 'whatsapp_messages.log';
+
+const client = new Client({
+    authStrategy: new LocalAuth(), // Saves session so you don't re-scan QR every time
+    puppeteer: {
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox']
+    }
+});
+
+// Step 1: Show QR code to link your WhatsApp
+client.on('qr', (qr) => {
+    console.log('\n📱 Scan this QR code with your WhatsApp to link your account:\n');
+    qrcode.generate(qr, { small: true });
+});
+
+// Step 2: Confirm when ready
+client.on('ready', () => {
+    console.log('\n✅ WhatsApp Monitor is LIVE and always listening...\n');
+    logMessage('SYSTEM', 'Monitor started at ' + new Date().toLocaleString());
+});
+
+// Step 3: Listen to ALL incoming messages
+client.on('message', async (message) => {
+    const timestamp = new Date().toLocaleString();
+    const sender = message.from;
+    const body = message.body;
+    const type = message.type; // chat, image, video, audio, etc.
+
+    // Try to get contact name
+    let contactName = sender;
+    try {
+        const contact = await message.getContact();
+        contactName = contact.pushname || contact.name || sender;
+    } catch (e) {}
+
+    // Get chat info (group or individual)
+    let chatLabel = sender;
+    try {
+        const chat = await message.getChat();
+        if (chat.isGroup) {
+            chatLabel = `[GROUP: ${chat.name}]`;
+        }
+    } catch (e) {}
+
+    // Format the log entry
+    const logEntry = `
+[${timestamp}]
+From     : ${contactName} (${sender})
+Chat     : ${chatLabel}
+Type     : ${type}
+Message  : ${body || '(media/non-text message)'}
+${'─'.repeat(60)}`;
+
+    // Print to console
+    console.log(logEntry);
+
+    // Save to log file
+    logMessage(contactName, logEntry);
+
+    // Optional: Handle specific message types
+    if (type === 'image') {
+        console.log('  📷 Image received');
+    } else if (type === 'audio' || type === 'ptt') {
+        console.log('  🎤 Voice message received');
+    } else if (type === 'video') {
+        console.log('  🎥 Video received');
+    } else if (type === 'document') {
+        console.log('  📄 Document received');
+    }
+});
+
+// Listen to messages YOU send too (optional)
+client.on('message_create', async (message) => {
+    if (message.fromMe) {
+        const timestamp = new Date().toLocaleString();
+        const logEntry = `
+[${timestamp}] ➤ YOU SENT
+To       : ${message.to}
+Type     : ${message.type}
+Message  : ${message.body || '(media)'}
+${'─'.repeat(60)}`;
+        console.log(logEntry);
+        logMessage('ME → ' + message.to, logEntry);
+    }
+});
+
+// Handle disconnection
+client.on('disconnected', (reason) => {
+    console.log('\n❌ WhatsApp disconnected:', reason);
+    logMessage('SYSTEM', 'Disconnected: ' + reason);
+});
+
+// Auth state changes
+client.on('auth_failure', (msg) => {
+    console.error('❌ Authentication failed:', msg);
+});
+
+// Helper: write to log file
+function logMessage(sender, entry) {
+    fs.appendFileSync(LOG_FILE, entry + '\n', 'utf8');
+}
+
+// Start the client
+console.log('🚀 Starting WhatsApp Monitor...');
+client.initialize();
